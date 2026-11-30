@@ -36,6 +36,7 @@ import mx.edu.agrotech.models.AnimalSupabase
 import mx.edu.agrotech.models.Raza
 import mx.edu.agrotech.models.PesajeSupabase
 import mx.edu.agrotech.models.Rancho
+import mx.edu.agrotech.models.Corral
 
 /** Interfaz nativa Android en Kotlin. Los módulos de datos no dependen de esta Activity. */
 class MainActivity : Activity() {
@@ -70,6 +71,13 @@ class MainActivity : Activity() {
     private var weightDate = LocalDate.now()
     private var pesajesSupabase: List<PesajeSupabase> = emptyList()
     private var pesajesCargadosPara: String? = null
+    private var pesajesRanchoSupabase: List<PesajeSupabase> = emptyList()
+    // Filtros globales del dashboard
+    private var filtroEstado = "Todos"
+    private var filtroSexo = "Todos"
+    private var filtroRaza: Long? = null
+    private var filtroPeriodo = "Todo el tiempo"
+    private var corralesSupabase = emptyList<Corral>()
     private val displayDate =
         DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("es-MX"))
     private var draft = Bundle()
@@ -133,7 +141,7 @@ class MainActivity : Activity() {
             LineIcon(this, "sprout", Color.WHITE),
             LinearLayout.LayoutParams(dp(22), dp(22))
         )
-        brand.addView(text("AGROTECH", 12, Color.WHITE, true).apply {
+        brand.addView(text("OVINAPP", 12, Color.WHITE, true).apply {
             letterSpacing = .16f; setPadding(dp(10), 0, 0, 0)
         }, LinearLayout.LayoutParams(0, -2, 1f))
 
@@ -157,7 +165,7 @@ class MainActivity : Activity() {
 
         brand.addView(settingsButton)
         header.addView(brand)
-        headerRancho = text(nombreRancho.ifBlank { "AgroTech" }, 25, Color.WHITE, true).apply {
+        headerRancho = text(nombreRancho.ifBlank { "OvinApp" }, 25, Color.WHITE, true).apply {
             setPadding(0, dp(12), 0, 0)
         }
         header.addView(headerRancho)
@@ -219,7 +227,7 @@ class MainActivity : Activity() {
     private fun render() {
         content.removeAllViews()
         if (cargandoDatos) {
-            title("AgroTech", "Cargando información...")
+            title("OvinApp", "Cargando información...")
             return
         }
 
@@ -229,36 +237,51 @@ class MainActivity : Activity() {
             return
         }
 
+
         if (rolActual == "asociacion") {
             nav.visibility = View.GONE
 
-            if (route.startsWith("association_ranch:")) {
-                val ranchoId = route.substringAfter(":")
+            when {
+                route == "settings" -> settings()
 
-                val rancho = ranchosAsociacion.find {
-                    it.ranchoId == ranchoId
-                }
+                route == "account_settings" -> accountSettings()
 
-                if (rancho != null) {
-                    detalleRanchoAsociacion(rancho)
-                } else {
-                    title("Rancho no encontrado", "No se pudo recuperar la información del rancho.")
-                    secondary("Volver al panel") {
-                        route = "home"
-                        render()
+                route.startsWith("association_ranch:") -> {
+                    val ranchoId = route.substringAfter(":")
+
+                    val rancho = ranchosAsociacion.find {
+                        it.ranchoId == ranchoId
+                    }
+
+                    if (rancho != null) {
+                        detalleRanchoAsociacion(rancho)
+                    } else {
+                        title(
+                            "Rancho no encontrado",
+                            "No se pudo recuperar la información del rancho."
+                        )
+
+                        secondary("Volver al panel") {
+                            route = "home"
+                            render()
+                        }
                     }
                 }
-            } else {
-                panelAsociacion()
+
+                else -> {
+                    route = "home"
+                    panelAsociacion()
+                }
             }
 
             return
         }
 
+
         if (rolActual != "ganadero") {
             nav.visibility = View.GONE
             title("Acceso no disponible", "Tu cuenta no tiene un rol reconocido para esta pantalla.")
-            action("Cerrar sesión", "Salir de AgroTech", "logout") {
+            action("Cerrar sesión", "Salir de OvinApp", "logout") {
                 confirmLogout()
             }
             return
@@ -271,10 +294,12 @@ class MainActivity : Activity() {
             route == "account_settings" -> accountSettings()
             route == "ranch_settings" -> ranchSettings()
             route == "add" -> addAnimal()
+            route == "partos" -> registroPartos()
             route == "inventory" -> inventory()
             route == "metrics" -> metrics()
             route.startsWith("detail:") -> detail(route.substringAfter(':'))
             route.startsWith("animal:") -> detailSupabase(route.substringAfter(':'))
+            route.startsWith("edit_animal:") -> editAnimalSupabase(route.substringAfter(':'))
             route.startsWith("weights:") -> weights(route.substringAfter(':'))
             else -> {
                 route = "home"
@@ -296,68 +321,588 @@ class MainActivity : Activity() {
     private fun home() {
         title("Tu rancho, a la mano", "¿Qué quieres hacer hoy?")
         action("Agregar", "Animales y nuevos pesajes", "plus") { navigate("add", true) }
+        action(
+            "Reproducción",
+            "Registrar partos y controlar las crías",
+            "home"
+        ) {
+            navigate("partos", true)
+        }
         action("Consultar", "Inventario y ficha de cada animal", "search") {
             navigate(
                 "inventory",
                 true
             )
         }
-        action("Métricas", "Un vistazo al rebaño de ejemplo", "chart") { navigate("metrics", true) }
+        action("Métricas", "Un vistazo al rebaño", "chart") { navigate("metrics", true) }
         note("Primera etapa: ficha individual e historial de pesos. Los cambios se conservan durante esta sesión de la app.")
     }
 
-    private fun panelAsociacion() {
+
+    private fun registroPartos() {
         title(
-            "Panel de asociación",
-            "Supervisión general de los ranchos registrados en AgroTech."
+            "Registro de partos",
+            "Registra el nacimiento de una o varias crías."
         )
 
-        section("Resumen")
+        val hembras = animalesSupabase.filter {
+            it.sexo == "H" && it.estado.equals("vivo", true)
+        }
 
-        value(
-            "Ranchos registrados",
-            ranchosAsociacion.size.toString()
+        val machos = animalesSupabase.filter {
+            it.sexo == "M" && it.estado.equals("vivo", true)
+        }
+
+        if (hembras.isEmpty()) {
+            note("No hay hembras vivas registradas en este rancho.")
+            bottomBackButton()
+            return
+        }
+
+        section("Datos del parto")
+
+        label("Madre *")
+        val madreSpinner = picker(
+            hembras.map { "Arete ${it.arete}" },
+            View.generateViewId(),
+            0
         )
 
-        section("Ranchos registrados")
+        label("Semental (opcional)")
+        val sementalSpinner = picker(
+            listOf("Sin especificar") +
+                    machos.map { "Arete ${it.arete}" },
+            View.generateViewId(),
+            0
+        )
 
-        if (ranchosAsociacion.isEmpty()) {
-            note("Todavía no hay ranchos registrados.")
-        } else {
-            ranchosAsociacion.forEach { rancho ->
+        var fechaParto = LocalDate.now()
 
-                val ubicacion = listOfNotNull(
-                    rancho.localidad,
-                    rancho.municipio,
-                    rancho.estado
-                ).filter { it.isNotBlank() }
-                    .joinToString(", ")
+        label("Fecha del parto *")
+        val fechaButton = secondary(
+            fechaParto.format(displayDate)
+        ) {}
 
-                action(
-                    rancho.nombre,
-                    if (ubicacion.isBlank()) {
-                        "Información de ubicación no disponible"
-                    } else {
-                        ubicacion
-                    },
-                    "home"
+        fechaButton.setOnClickListener {
+            chooseDate(fechaParto, null) { seleccionada ->
+                fechaParto = seleccionada
+                fechaButton.text = seleccionada.format(displayDate)
+            }
+        }
+
+        val observaciones = field(
+            "Observaciones del parto",
+            "Información adicional (opcional)",
+            View.generateViewId(),
+            "",
+            300
+        )
+
+        section("Crías nacidas")
+
+        val formularios = mutableListOf<
+                Triple<EditText, Spinner, EditText>
+                >()
+        val razasDeCrias = mutableListOf<Spinner>()
+
+        val opcionesRazaCria = listOf("Seleccionar raza") +
+                razasSupabase.map { it.nombre }
+        val estados = mutableListOf<CheckBox>()
+        val contenedorCrias = column()
+
+        content.addView(contenedorCrias)
+
+        fun agregarCria() {
+            val numero = formularios.size + 1
+
+            val tarjeta = column().apply {
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                setBackgroundColor(Color.WHITE)
+            }
+
+            tarjeta.addView(
+                text("Cría $numero", 17, ink, true)
+            )
+
+            val arete = EditText(this).apply {
+                hint = "Arete de la cría"
+                inputType = InputType.TYPE_CLASS_TEXT
+                setSingleLine(true)
+            }
+
+            tarjeta.addView(arete)
+
+            tarjeta.addView(
+                text("Raza de la cría", 14, ink, true)
+            )
+
+            val razaSpinner = Spinner(this).apply {
+                adapter = ArrayAdapter(
+                    this@MainActivity,
+                    android.R.layout.simple_spinner_dropdown_item,
+                    opcionesRazaCria
+                )
+            }
+
+            tarjeta.addView(razaSpinner)
+
+            val madreSeleccionada = hembras.getOrNull(
+                madreSpinner.selectedItemPosition
+            )
+
+            val razaMadre = madreSeleccionada?.razaId
+
+            val posicionRazaMadre = razasSupabase.indexOfFirst {
+                it.razaId == razaMadre
+            }
+
+            razaSpinner.setSelection(
+                if (posicionRazaMadre >= 0) posicionRazaMadre + 1 else 0
+            )
+
+            razasDeCrias.add(razaSpinner)
+
+            val sexo = Spinner(this).apply {
+                adapter = ArrayAdapter(
+                    this@MainActivity,
+                    android.R.layout.simple_spinner_dropdown_item,
+                    listOf("Seleccionar sexo", "Hembra", "Macho")
+                )
+            }
+
+            tarjeta.addView(
+                text("Sexo", 14, ink, true)
+            )
+            tarjeta.addView(sexo)
+
+            val peso = EditText(this).apply {
+                hint = "Peso al nacimiento en kg (opcional)"
+                inputType =
+                    InputType.TYPE_CLASS_NUMBER or
+                            InputType.TYPE_NUMBER_FLAG_DECIMAL
+                setSingleLine(true)
+            }
+
+            tarjeta.addView(peso)
+
+            val viva = CheckBox(this).apply {
+                text = "Nació viva"
+                isChecked = true
+            }
+
+            tarjeta.addView(viva)
+
+            viva.setOnCheckedChangeListener { _, marcada ->
+                arete.isEnabled = marcada
+                sexo.isEnabled = marcada
+                razaSpinner.isEnabled = marcada
+
+                if (!marcada) {
+                    arete.text.clear()
+                    sexo.setSelection(0)
+                    razaSpinner.setSelection(0)
+                }
+            }
+
+            contenedorCrias.addView(
+                tarjeta,
+                LinearLayout.LayoutParams(
+                    -1,
+                    -2
+                ).apply {
+                    bottomMargin = dp(12)
+                }
+            )
+
+            formularios.add(
+                Triple(arete, sexo, peso)
+            )
+            estados.add(viva)
+        }
+
+        agregarCria()
+
+        secondary("Agregar otra cría") {
+            agregarCria()
+        }
+
+        val error = errorText()
+
+        primary("Guardar parto") {
+            if (ranchoIdActual.isBlank()) {
+                showError(error, "No se encontró el rancho.")
+                return@primary
+            }
+
+            val madre = hembras.getOrNull(
+                madreSpinner.selectedItemPosition
+            )
+
+            if (madre == null) {
+                showError(error, "Selecciona la madre.")
+                return@primary
+            }
+
+            val crias = mutableListOf<NuevaCriaParto>()
+
+            for (i in formularios.indices) {
+                val (arete, sexo, peso) = formularios[i]
+                val razaSeleccionada = razasSupabase.getOrNull(
+                    razasDeCrias[i].selectedItemPosition - 1
+                )
+                val viva = estados[i].isChecked
+
+                val sexoValor = when (sexo.selectedItemPosition) {
+                    1 -> "H"
+                    2 -> "M"
+                    else -> null
+                }
+
+                val pesoValor = peso.text.toString()
+                    .trim()
+                    .replace(",", ".")
+                    .takeIf { it.isNotEmpty() }
+                    ?.toDoubleOrNull()
+
+                if (viva && arete.text.toString().isBlank()) {
+                    showError(error, "La cría ${i + 1} necesita un arete.")
+                    return@primary
+                }
+
+                if (viva && sexoValor == null) {
+                    showError(error, "Selecciona el sexo de la cría ${i + 1}.")
+                    return@primary
+                }
+
+                if (peso.text.toString().isNotBlank() &&
+                    (pesoValor == null || pesoValor <= 0)
                 ) {
-                    route = "association_ranch:${rancho.ranchoId}"
-                    render()
+                    showError(error, "El peso de la cría ${i + 1} no es válido.")
+                    return@primary
+                }
+
+                crias.add(
+                    NuevaCriaParto(
+                        arete = arete.text.toString()
+                            .trim().takeIf { it.isNotBlank() },
+                        sexo = sexoValor,
+                        pesoNacimientoKg = pesoValor,
+                        nacioViva = viva,
+                        razaId = razaSeleccionada?.razaId
+                    )
+                )
+            }
+
+            val semental = machos.getOrNull(
+                sementalSpinner.selectedItemPosition - 1
+            )?.animalId
+
+            primaryGuardarParto@ run {
+                supabaseScope.launch {
+                    try {
+                        animalRepository.registrarPartoCompleto(
+                            ranchoId = ranchoIdActual,
+                            madreId = madre.animalId,
+                            sementalId = semental,
+                            fechaParto = fechaParto.toString(),
+                            observaciones = observaciones.text.toString()
+                                .trim().ifBlank { null },
+                            crias = crias
+                        )
+
+                        animalesSupabase =
+                            animalRepository.obtenerAnimales(ranchoIdActual)
+
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Parto registrado correctamente.",
+                            Toast.LENGTH_LONG
+                        ).show()
+
+                        navigate("home", true)
+
+                    } catch (e: Exception) {
+                        showError(
+                            error,
+                            e.message ?: "No se pudo registrar el parto."
+                        )
+                    }
                 }
             }
         }
 
-        section("Sesión")
-
-        action(
-            "Cerrar sesión",
-            "Salir de tu cuenta de AgroTech",
-            "logout"
-        ) {
-            confirmLogout()
-        }
+        bottomBackButton()
     }
+
+
+    private fun panelAsociacion() {
+        title("Panel de asociación", "Resumen y supervisión de ranchos")
+
+        // Indicadores generales
+        section("Resumen general")
+
+        val indicadores = column().apply {
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(Color.WHITE, 14, line)
+        }
+        content.addView(indicadores)
+
+        fun agregarIndicador(etiqueta: String, cantidad: String) {
+            val fila = row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+            }
+            fila.addView(
+                text(etiqueta, 13, muted),
+                LinearLayout.LayoutParams(0, -2, 1f)
+            )
+            fila.addView(text(cantidad, 17, forest, true))
+            indicadores.addView(fila)
+        }
+
+        agregarIndicador("Ranchos registrados", ranchosAsociacion.size.toString())
+
+        val estadisticas = column()
+        content.addView(estadisticas)
+
+        note("Cargando estadísticas generales...")
+
+        supabaseScope.launch {
+            try {
+                val todosLosAnimales = ranchosAsociacion.flatMap { rancho ->
+                    animalRepository.obtenerAnimales(rancho.ranchoId)
+                }
+
+                if (route != "home" || rolActual != "asociacion") {
+                    return@launch
+                }
+
+                val vivos = todosLosAnimales.count {
+                    it.estado.equals("vivo", true)
+                }
+                val muertos = todosLosAnimales.count {
+                    it.estado.equals("muerto", true)
+                }
+                val hembras = todosLosAnimales.count {
+                    it.sexo.equals("H", true) ||
+                            it.sexo.equals("hembra", true)
+                }
+                val machos = todosLosAnimales.count {
+                    it.sexo.equals("M", true) ||
+                            it.sexo.equals("macho", true)
+                }
+
+                estadisticas.removeAllViews()
+
+                val fila1 = row()
+                val fila2 = row()
+
+                fun tarjetaIndicador(
+                    contenedor: LinearLayout,
+                    etiqueta: String,
+                    cantidad: Int
+                ) {
+                    val tarjeta = column().apply {
+                        background = rounded(Color.WHITE, 12, line)
+                        setPadding(dp(12), dp(12), dp(12), dp(12))
+                    }
+                    tarjeta.addView(text(cantidad.toString(), 23, forest, true))
+                    tarjeta.addView(text(etiqueta, 11, muted))
+
+                    contenedor.addView(
+                        tarjeta,
+                        LinearLayout.LayoutParams(0, -2, 1f).apply {
+                            marginEnd = dp(6)
+                            bottomMargin = dp(6)
+                        }
+                    )
+                }
+
+                tarjetaIndicador(fila1, "Animales", todosLosAnimales.size)
+                tarjetaIndicador(fila1, "Vivos", vivos)
+                tarjetaIndicador(fila2, "Muertos", muertos)
+                tarjetaIndicador(fila2, "Hembras", hembras)
+                tarjetaIndicador(fila2, "Machos", machos)
+
+                estadisticas.addView(fila1)
+                estadisticas.addView(fila2)
+
+            } catch (e: Exception) {
+                Log.e("OVINAPP_ASOCIACION", "Error al cargar resumen", e)
+                if (route == "home" && rolActual == "asociacion") {
+                    estadisticas.removeAllViews()
+                    estadisticas.addView(
+                        text("No fue posible cargar las estadísticas.", 12, muted)
+                    )
+                }
+            }
+        }
+
+        // Buscador y filtros de ranchos
+        section("Ranchos registrados")
+
+        val buscador = EditText(this).apply {
+            hint = "Buscar por nombre o ubicación..."
+            textSize = 14f
+            setSingleLine(true)
+            setTextColor(ink)
+            setHintTextColor(muted)
+            background = rounded(Color.WHITE, 10, line)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+        content.addView(
+            buscador,
+            LinearLayout.LayoutParams(-1, -2)
+        )
+
+        label("Estado del rancho")
+        val filtroRancho = picker(
+            listOf("Todos", "Activos", "Inactivos"),
+            View.generateViewId(),
+            0
+        )
+
+        val resultados = column()
+        content.addView(resultados)
+
+        val contador = text("", 12, muted)
+        content.addView(contador)
+
+        fun actualizarRanchos() {
+            resultados.removeAllViews()
+
+            val consulta = buscador.text.toString().trim()
+                .lowercase(Locale.ROOT)
+
+            val estadoSeleccionado = filtroRancho.selectedItem.toString()
+
+            val filtrados = ranchosAsociacion.filter { rancho ->
+                val ubicacion = listOfNotNull(
+                    rancho.localidad,
+                    rancho.municipio,
+                    rancho.estado
+                ).joinToString(" ").lowercase(Locale.ROOT)
+
+                val coincideTexto =
+                    consulta.isBlank() ||
+                            rancho.nombre.lowercase(Locale.ROOT).contains(consulta) ||
+                            ubicacion.contains(consulta)
+
+                val coincideEstado = when (estadoSeleccionado) {
+                    "Activos" -> rancho.activo
+                    "Inactivos" -> !rancho.activo
+                    else -> true
+                }
+
+                coincideTexto && coincideEstado
+            }
+
+            contador.text = "${filtrados.size} de ${ranchosAsociacion.size} ranchos"
+
+            if (filtrados.isEmpty()) {
+                resultados.addView(
+                    text("No se encontraron ranchos con esos filtros.", 13, muted)
+                        .apply { setPadding(0, dp(16), 0, dp(16)) }
+                )
+                return
+            }
+
+            filtrados.forEach { rancho ->
+                val ubicacion = listOfNotNull(
+                    rancho.localidad,
+                    rancho.municipio,
+                    rancho.estado
+                ).filter { it.isNotBlank() }.joinToString(", ")
+
+                val tarjeta = row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(14), dp(14), dp(14), dp(14))
+                    background = rounded(Color.WHITE, 14, line)
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        route = "association_ranch:${rancho.ranchoId}"
+                        render()
+                    }
+                }
+
+                tarjeta.addView(
+                    LineIcon(this, "home", forest).apply {
+                        background = rounded(leaf, 12)
+                        setPadding(dp(10), dp(10), dp(10), dp(10))
+                    },
+                    LinearLayout.LayoutParams(dp(44), dp(44))
+                )
+
+                val datos = column().apply {
+                    setPadding(dp(12), 0, dp(6), 0)
+                    addView(text(rancho.nombre, 15, ink, true))
+                    addView(
+                        text(
+                            ubicacion.ifBlank { "Ubicación no disponible" },
+                            11,
+                            muted
+                        )
+                    )
+                    addView(
+                        text(
+                            if (rancho.activo) "Activo" else "Inactivo",
+                            11,
+                            if (rancho.activo) forest else muted,
+                            true
+                        ).apply { setPadding(0, dp(4), 0, 0) }
+                    )
+                }
+
+                tarjeta.addView(datos, LinearLayout.LayoutParams(0, -2, 1f))
+                tarjeta.addView(LineIcon(this, "arrow", forest),
+                    LinearLayout.LayoutParams(dp(18), dp(22))
+                )
+
+                resultados.addView(
+                    tarjeta,
+                    LinearLayout.LayoutParams(-1, -2).apply {
+                        topMargin = dp(7)
+                        bottomMargin = dp(5)
+                    }
+                )
+            }
+        }
+
+        buscador.addTextChangedListener(
+            object : android.text.TextWatcher {
+                override fun beforeTextChanged(
+                    s: CharSequence?, start: Int, count: Int, after: Int
+                ) {}
+
+                override fun onTextChanged(
+                    s: CharSequence?, start: Int, before: Int, count: Int
+                ) {
+                    actualizarRanchos()
+                }
+
+                override fun afterTextChanged(s: android.text.Editable?) {}
+            }
+        )
+
+        filtroRancho.onItemSelectedListener =
+            object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    parent: AdapterView<*>?,
+                    view: View?,
+                    position: Int,
+                    id: Long
+                ) {
+                    actualizarRanchos()
+                }
+
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+
+        actualizarRanchos()
+    }
+
+
 
     private fun rowInfo(etiqueta: String, valor: String) {
         val fila = LinearLayout(this).apply {
@@ -374,57 +919,696 @@ class MainActivity : Activity() {
         fila.addView(text(valor, 14, forest, true))
         content.addView(fila)
     }
+
+
     private fun detalleRanchoAsociacion(rancho: Rancho) {
-        title(rancho.nombre, "Información general del rancho")
+        title(rancho.nombre, "Panel de consulta del rancho")
 
-        section("Datos del rancho")
+        // Información general compacta
+        section("Información del rancho")
 
-        rowInfo("Localidad", rancho.localidad ?: "No registrada")
-        rowInfo("Municipio", rancho.municipio ?: "No registrado")
-        rowInfo("Estado", rancho.estado ?: "No registrado")
-        rowInfo("País", rancho.pais)
-        rowInfo("Moneda", rancho.monedaPreferida)
-        rowInfo("Unidad de peso", rancho.unidadPeso)
+        val infoRancho = column().apply {
+            background = rounded(Color.WHITE, 12, line)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
 
-        section("Estado")
-        note(if (rancho.activo) "Rancho activo" else "Rancho inactivo")
+        fun datoRancho(etiqueta: String, dato: String) {
+            val fila = row().apply {
+                setPadding(0, dp(6), 0, dp(6))
+            }
+            fila.addView(
+                text(etiqueta, 12, muted),
+                LinearLayout.LayoutParams(0, -2, 1f)
+            )
+            fila.addView(text(dato, 12, ink, true))
+            infoRancho.addView(fila)
+        }
 
+        datoRancho("Localidad", rancho.localidad ?: "No registrada")
+        datoRancho("Municipio", rancho.municipio ?: "No registrado")
+        datoRancho("Estado", rancho.estado ?: "No registrado")
+        datoRancho("Situación", if (rancho.activo) "Activo" else "Inactivo")
+
+        content.addView(infoRancho)
+
+        // Contenedores que se llenan al consultar Supabase
+        section("Resumen del ganado")
+
+        val resumen = column()
+        content.addView(resumen)
+
+        section("Inventario de animales")
+
+        val filtros = column()
+        content.addView(filtros)
+
+        val contador = text("Cargando animales...", 12, muted)
+        content.addView(contador)
+
+        val resultados = column()
+        content.addView(resultados)
+
+// El botón queda después del contenedor del inventario.
         secondary("Volver al panel") {
             route = "home"
             render()
         }
+
+        supabaseScope.launch {
+            try {
+                val animales = animalRepository.obtenerAnimales(rancho.ranchoId)
+                val razas = animalRepository.obtenerRazas()
+
+                if (route != "association_ranch:${rancho.ranchoId}") {
+                    return@launch
+                }
+
+                resumen.removeAllViews()
+
+                val vivos = animales.count {
+                    it.estado.equals("vivo", true)
+                }
+                val muertos = animales.count {
+                    it.estado.equals("muerto", true)
+                }
+                val hembras = animales.count {
+                    it.sexo.equals("H", true) ||
+                            it.sexo.equals("hembra", true)
+                }
+                val machos = animales.count {
+                    it.sexo.equals("M", true) ||
+                            it.sexo.equals("macho", true)
+                }
+
+                val fila1 = row()
+                val fila2 = row()
+
+                fun agregarTarjeta(
+                    contenedor: LinearLayout,
+                    nombre: String,
+                    cantidad: Int
+                ) {
+                    val tarjeta = column().apply {
+                        background = rounded(Color.WHITE, 12, line)
+                        setPadding(dp(12), dp(10), dp(12), dp(10))
+                    }
+
+                    tarjeta.addView(text(cantidad.toString(), 21, forest, true))
+                    tarjeta.addView(text(nombre, 11, muted))
+
+                    contenedor.addView(
+                        tarjeta,
+                        LinearLayout.LayoutParams(0, -2, 1f).apply {
+                            marginEnd = dp(6)
+                            bottomMargin = dp(6)
+                        }
+                    )
+                }
+
+                agregarTarjeta(fila1, "Total", animales.size)
+                agregarTarjeta(fila1, "Vivos", vivos)
+                agregarTarjeta(fila1, "Muertos", muertos)
+
+                agregarTarjeta(fila2, "Hembras", hembras)
+                agregarTarjeta(fila2, "Machos", machos)
+
+                resumen.addView(fila1)
+                resumen.addView(fila2)
+
+                if (animales.isEmpty()) {
+                    contador.text = "0 animales registrados"
+                    resultados.addView(
+                        text(
+                            "Este rancho todavía no tiene animales registrados.",
+                            13,
+                            muted
+                        ).apply {
+                            setPadding(0, dp(16), 0, dp(16))
+                        }
+                    )
+                    return@launch
+                }
+
+                // Buscador
+                val buscador = EditText(this@MainActivity).apply {
+                    hint = "Buscar por arete..."
+                    textSize = 14f
+                    setSingleLine(true)
+                    setTextColor(ink)
+                    setHintTextColor(muted)
+                    background = rounded(Color.WHITE, 10, line)
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                }
+
+                filtros.addView(buscador)
+
+
+// Filtros
+                val estados = listOf("Todos") +
+                        animales.map { it.estado }
+                            .distinctBy { it.lowercase() }
+
+                val sexos = listOf("Todos", "Hembras", "Machos")
+
+                val opcionesRaza = listOf("Todas") +
+                        razas.map { it.nombre }.distinct()
+
+                // Crea Spinners sin agregarlos automáticamente a content.
+                fun crearSpinner(opciones: List<String>): Spinner {
+                    return Spinner(this@MainActivity).apply {
+                        adapter = ArrayAdapter(
+                            this@MainActivity,
+                            android.R.layout.simple_spinner_dropdown_item,
+                            opciones
+                        )
+                        backgroundTintList = ColorStateList.valueOf(forest)
+                        minimumHeight = dp(50)
+                    }
+                }
+
+                filtros.addView(text("Estado", 12, muted))
+                val estadoSpinner = crearSpinner(estados)
+                filtros.addView(estadoSpinner)
+
+                filtros.addView(text("Sexo", 12, muted))
+                val sexoSpinner = crearSpinner(sexos)
+                filtros.addView(sexoSpinner)
+
+                filtros.addView(text("Raza", 12, muted))
+                val razaSpinner = crearSpinner(opcionesRaza)
+                filtros.addView(razaSpinner)
+
+
+                fun actualizarResultados() {
+                    resultados.removeAllViews()
+
+                    val busqueda = buscador.text.toString()
+                        .trim()
+                        .lowercase(Locale.ROOT)
+
+                    val estadoElegido = estadoSpinner.selectedItem.toString()
+                    val sexoElegido = sexoSpinner.selectedItem.toString()
+                    val razaElegida = razaSpinner.selectedItem.toString()
+
+                    val filtrados = animales.filter { animal ->
+
+                        val razaAnimal = razas.find {
+                            it.razaId == animal.razaId
+                        }?.nombre ?: "No especificada"
+
+                        val coincideBusqueda =
+                            busqueda.isBlank() ||
+                                    animal.arete.lowercase(Locale.ROOT)
+                                        .contains(busqueda)
+
+                        val coincideEstado =
+                            estadoElegido == "Todos" ||
+                                    animal.estado.equals(estadoElegido, true)
+
+                        val coincideSexo = when (sexoElegido) {
+                            "Hembras" -> animal.sexo.equals("H", true) ||
+                                    animal.sexo.equals("hembra", true)
+
+                            "Machos" -> animal.sexo.equals("M", true) ||
+                                    animal.sexo.equals("macho", true)
+
+                            else -> true
+                        }
+
+                        val coincideRaza =
+                            razaElegida == "Todas" ||
+                                    razaAnimal.equals(razaElegida, true)
+
+                        coincideBusqueda &&
+                                coincideEstado &&
+                                coincideSexo &&
+                                coincideRaza
+                    }
+
+                    contador.text = "${filtrados.size} de ${animales.size} animales"
+
+                    if (filtrados.isEmpty()) {
+                        resultados.addView(
+                            text(
+                                "No hay animales que coincidan con los filtros.",
+                                13,
+                                muted
+                            ).apply {
+                                setPadding(0, dp(16), 0, dp(16))
+                            }
+                        )
+                        return
+                    }
+
+                    filtrados.forEach { animal ->
+
+                        val razaAnimal = razas.find {
+                            it.razaId == animal.razaId
+                        }?.nombre ?: "No especificada"
+
+                        val sexoAnimal = when (animal.sexo.uppercase()) {
+                            "H" -> "Hembra"
+                            "M" -> "Macho"
+                            else -> animal.sexo
+                        }
+
+                        val tarjeta = column().apply {
+                            background = rounded(Color.WHITE, 12, line)
+                            setPadding(dp(14), dp(12), dp(14), dp(12))
+                            isClickable = true
+                            isFocusable = true
+
+                            setOnClickListener {
+                                AlertDialog.Builder(this@MainActivity)
+                                    .setTitle("Arete ${animal.arete}")
+                                    .setMessage(
+                                        "Sexo: $sexoAnimal\n" +
+                                                "Raza: $razaAnimal\n" +
+                                                "Estado: ${animal.estado}\n\n" +
+                                                "Consultando historial de pesajes..."
+                                    )
+                                    .setPositiveButton("Cerrar", null)
+                                    .show()
+
+                                supabaseScope.launch {
+                                    try {
+                                        val pesajes =
+                                            animalRepository.obtenerPesajes(animal.animalId)
+
+                                        if (route != "association_ranch:${rancho.ranchoId}") {
+                                            return@launch
+                                        }
+
+                                        val historial = if (pesajes.isEmpty()) {
+                                            "Todavía no hay pesajes registrados."
+                                        } else {
+                                            pesajes.joinToString("\n\n") { pesaje ->
+                                                "${pesaje.fecha}: ${pesaje.pesoKg} kg" +
+                                                        (if (pesaje.observaciones.isNullOrBlank()) {
+                                                            ""
+                                                        } else {
+                                                            "\n${pesaje.observaciones}"
+                                                        })
+                                            }
+                                        }
+
+                                        AlertDialog.Builder(this@MainActivity)
+                                            .setTitle("Historial · Arete ${animal.arete}")
+                                            .setMessage(historial)
+                                            .setPositiveButton("Cerrar", null)
+                                            .show()
+
+                                    } catch (e: Exception) {
+                                        Log.e(
+                                            "OVINAPP_ASOCIACION",
+                                            "Error al consultar pesajes",
+                                            e
+                                        )
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "No fue posible consultar los pesajes.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                }
+                            }
+                        }
+
+                        tarjeta.addView(
+                            text("Arete ${animal.arete}", 15, ink, true)
+                        )
+
+                        tarjeta.addView(
+                            text(
+                                "$razaAnimal · $sexoAnimal",
+                                12,
+                                muted
+                            ).apply {
+                                setPadding(0, dp(4), 0, dp(4))
+                            }
+                        )
+
+                        tarjeta.addView(
+                            text(
+                                animal.estado.replaceFirstChar { it.uppercase() } +
+                                        "  ·  Consultar ficha ›",
+                                11,
+                                forest,
+                                true
+                            )
+                        )
+
+                        resultados.addView(
+                            tarjeta,
+                            LinearLayout.LayoutParams(-1, -2).apply {
+                                topMargin = dp(6)
+                                bottomMargin = dp(5)
+                            }
+                        )
+                    }
+                }
+
+                buscador.addTextChangedListener(
+                    object : android.text.TextWatcher {
+                        override fun beforeTextChanged(
+                            s: CharSequence?,
+                            start: Int,
+                            count: Int,
+                            after: Int
+                        ) {}
+
+                        override fun onTextChanged(
+                            s: CharSequence?,
+                            start: Int,
+                            before: Int,
+                            count: Int
+                        ) {
+                            actualizarResultados()
+                        }
+
+                        override fun afterTextChanged(
+                            s: android.text.Editable?
+                        ) {}
+                    }
+                )
+
+                val listener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(
+                        parent: AdapterView<*>?,
+                        view: View?,
+                        position: Int,
+                        id: Long
+                    ) {
+                        actualizarResultados()
+                    }
+
+                    override fun onNothingSelected(parent: AdapterView<*>?) {}
+                }
+
+                estadoSpinner.onItemSelectedListener = listener
+                sexoSpinner.onItemSelectedListener = listener
+                razaSpinner.onItemSelectedListener = listener
+
+                actualizarResultados()
+
+            } catch (e: Exception) {
+                Log.e(
+                    "OVINAPP_ASOCIACION",
+                    "Error al consultar información del rancho",
+                    e
+                )
+
+                if (route == "association_ranch:${rancho.ranchoId}") {
+                    contador.text = "No se pudo cargar la información."
+                }
+            }
+        }
     }
+
+
+
     private fun inventory() {
         title("Inventario", "${animalesSupabase.size} animales registrados")
 
         if (animalesSupabase.isEmpty()) {
             note("Todavía no hay animales registrados en tu rancho.")
         } else {
-            section("Rebaño registrado")
+            section("Buscar animales")
 
-            animalesSupabase.forEach { animal ->
-                val raza = razasSupabase
-                    .find { it.razaId == animal.razaId }
-                    ?.nombre ?: "Raza no especificada"
+            val buscador = EditText(this).apply {
+                hint = "Buscar por arete, SINIIGA o registro..."
+                textSize = 14f
+                setTextColor(ink)
+                setHintTextColor(muted)
+                setSingleLine(true)
+                inputType = android.text.InputType.TYPE_CLASS_TEXT
+                background = rounded(Color.WHITE, 10, line)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+            }
 
-                val sexo = when (animal.sexo) {
-                    "H" -> "Hembra"
-                    "M" -> "Macho"
-                    else -> "No especificado"
+            content.addView(
+                buscador,
+                LinearLayout.LayoutParams(-1, -2)
+            )
+
+            val estados = listOf(
+                "Todos los estados",
+                "Vivo",
+                "Muerto",
+                "Vendido",
+                "Desechado",
+                "Prestado",
+                "Transferido",
+                "Extraviado",
+                "Cuarentena"
+            )
+
+            val sexos = listOf(
+                "Ambos sexos",
+                "Hembra",
+                "Macho"
+            )
+
+            val razas = listOf("Todas las razas") +
+                    razasSupabase.map { it.nombre }
+
+            label("Filtrar por estado")
+            val estadoSpinner = picker(
+                estados,
+                View.generateViewId(),
+                0
+            )
+
+            label("Filtrar por sexo")
+            val sexoSpinner = picker(
+                sexos,
+                View.generateViewId(),
+                0
+            )
+
+            label("Filtrar por raza")
+            val razaSpinner = picker(
+                razas,
+                View.generateViewId(),
+                0
+            )
+
+            val contador = text("Cargando animales...", 12, muted)
+            content.addView(contador)
+
+            val resultados = column()
+            content.addView(resultados)
+
+// El botón queda después del contenedor del inventario.
+            secondary("Volver al panel") {
+                route = "home"
+                render()
+            }
+
+            fun actualizarResultados() {
+                resultados.removeAllViews()
+
+                val busqueda = buscador.text.toString().trim()
+                    .lowercase(Locale.ROOT)
+
+                val estadoSeleccionado =
+                    estadoSpinner.selectedItem.toString()
+
+                val sexoSeleccionado =
+                    sexoSpinner.selectedItem.toString()
+
+                val razaSeleccionada =
+                    razaSpinner.selectedItem.toString()
+
+                val filtrados = animalesSupabase.filter { animal ->
+
+                    val razaAnimal = razasSupabase.find {
+                        it.razaId == animal.razaId
+                    }?.nombre ?: "No especificada"
+
+                    val coincideBusqueda =
+                        busqueda.isBlank() ||
+                                animal.arete.lowercase(Locale.ROOT).contains(busqueda) ||
+                                animal.siniiga.orEmpty().lowercase(Locale.ROOT).contains(busqueda) ||
+                                animal.registroGenealogico.orEmpty()
+                                    .lowercase(Locale.ROOT).contains(busqueda)
+
+                    val coincideEstado =
+                        estadoSeleccionado == "Todos los estados" ||
+                                animal.estado.equals(estadoSeleccionado, true)
+
+                    val coincideSexo = when (sexoSeleccionado) {
+                        "Hembra" -> animal.sexo.equals("H", true)
+                        "Macho" -> animal.sexo.equals("M", true)
+                        else -> true
+                    }
+
+                    val coincideRaza =
+                        razaSeleccionada == "Todas las razas" ||
+                                razaAnimal.equals(razaSeleccionada, true)
+
+                    coincideBusqueda &&
+                            coincideEstado &&
+                            coincideSexo &&
+                            coincideRaza
                 }
 
-                link(
-                    "Arete ${animal.arete}\n$raza · $sexo · ${animal.estado}"
-                ) {
-                    navigate("animal:${animal.animalId}")
+                contador.text =
+                    "${filtrados.size} de ${animalesSupabase.size} animales"
+
+                if (filtrados.isEmpty()) {
+                    resultados.addView(
+                        text(
+                            "No se encontraron animales con esos filtros.",
+                            13,
+                            muted
+                        ).apply {
+                            setPadding(0, dp(18), 0, dp(18))
+                        }
+                    )
+                    return
+                }
+
+                filtrados.forEach { animal ->
+                    val razaAnimal = razasSupabase.find {
+                        it.razaId == animal.razaId
+                    }?.nombre ?: "Raza no especificada"
+
+                    val sexoAnimal = when (animal.sexo.uppercase()) {
+                        "H" -> "Hembra"
+                        "M" -> "Macho"
+                        else -> "No especificado"
+                    }
+
+                    val estadoAnimal = animal.estado.lowercase()
+
+                    val colorEstado = when (estadoAnimal) {
+                        "vivo" -> Color.rgb(223, 237, 204)
+                        "muerto" -> Color.rgb(255, 220, 220)
+                        "vendido" -> Color.rgb(255, 237, 204)
+                        "desechado" -> Color.rgb(235, 225, 225)
+                        else -> Color.rgb(230, 235, 230)
+                    }
+
+                    val tarjeta = column().apply {
+                        setPadding(dp(14), dp(13), dp(14), dp(13))
+                        background = rounded(Color.WHITE, 14, line)
+                        isClickable = true
+                        isFocusable = true
+                        setOnClickListener {
+                            navigate("animal:${animal.animalId}")
+                        }
+                    }
+
+                    tarjeta.addView(
+                        text(
+                            "Arete ${animal.arete}",
+                            16,
+                            ink,
+                            true
+                        )
+                    )
+
+                    tarjeta.addView(
+                        text(
+                            "$razaAnimal · $sexoAnimal",
+                            12,
+                            muted
+                        ).apply {
+                            setPadding(0, dp(4), 0, dp(8))
+                        }
+                    )
+
+                    val etiquetaEstado = text(
+                        estadoAnimal.replaceFirstChar { it.uppercase() },
+                        11,
+                        forest,
+                        true
+                    ).apply {
+                        background = rounded(colorEstado, 8)
+                        setPadding(dp(10), dp(5), dp(10), dp(5))
+                    }
+
+                    tarjeta.addView(
+                        etiquetaEstado,
+                        LinearLayout.LayoutParams(-2, -2)
+                    )
+
+                    tarjeta.addView(
+                        text(
+                            "Consultar ficha  ›",
+                            11,
+                            muted
+                        ).apply {
+                            setPadding(0, dp(8), 0, 0)
+                        }
+                    )
+
+                    resultados.addView(
+                        tarjeta,
+                        LinearLayout.LayoutParams(-1, -2).apply {
+                            topMargin = dp(7)
+                            bottomMargin = dp(5)
+                        }
+                    )
                 }
             }
+
+            val actualizar = {
+                actualizarResultados()
+            }
+
+            buscador.addTextChangedListener(
+                object : android.text.TextWatcher {
+                    override fun beforeTextChanged(
+                        s: CharSequence?,
+                        start: Int,
+                        count: Int,
+                        after: Int
+                    ) {}
+
+                    override fun onTextChanged(
+                        s: CharSequence?,
+                        start: Int,
+                        before: Int,
+                        count: Int
+                    ) {
+                        actualizar()
+                    }
+
+                    override fun afterTextChanged(
+                        s: android.text.Editable?
+                    ) {}
+                }
+            )
+
+            val listener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    parent: AdapterView<*>?,
+                    view: View?,
+                    position: Int,
+                    id: Long
+                ) {
+                    actualizar()
+                }
+
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+
+            estadoSpinner.onItemSelectedListener = listener
+            sexoSpinner.onItemSelectedListener = listener
+            razaSpinner.onItemSelectedListener = listener
+
+            actualizar()
         }
 
         primary("Agregar animal") {
             navigate("add")
         }
+
+        bottomBackButton()
     }
+
 
 
     private fun detail(id: String) {
@@ -483,15 +1667,84 @@ class MainActivity : Activity() {
 
         badge(animal.estado)
 
+        val estadosBloqueados = setOf(
+            "muerto",
+            "fallecido",
+            "vendido",
+            "desechado"
+        )
+
+        val animalBloqueado = estadosBloqueados.contains(
+            animal.estado.trim().lowercase()
+        )
+
+        if (rolActual == "ganadero" && !animalBloqueado) {
+            primary("Editar ficha del animal") {
+                navigate("edit_animal:${animal.animalId}")
+            }
+        } else if (animalBloqueado) {
+            note(
+                "Este animal está dado de baja. " +
+                        "Su ficha se conserva únicamente para consulta histórica."
+            )
+        }
+
+        val corral = corralesSupabase.find {
+            it.corralId == animal.corralId
+        }?.nombre ?: if (animal.corralId == null) {
+            "Sin asignar"
+        } else {
+            "No disponible"
+        }
+
         value("Identificador", animal.animalId)
         value("Arete", animal.arete)
         value("Sexo", sexo)
         value("Raza", raza)
+        value("Corral", corral)
         value("SINIIGA", animal.siniiga ?: "Sin registrar")
+
         value(
             "Registro genealógico",
             animal.registroGenealogico ?: "Sin registrar"
         )
+        section("Genealogía")
+
+        val madre = animalesSupabase.find {
+            it.animalId == animal.madreId
+        }
+
+        val padre = animalesSupabase.find {
+            it.animalId == animal.padreId
+        }
+
+// Madre
+        if (madre != null) {
+            link("Madre\nArete ${madre.arete}") {
+                navigate("animal:${madre.animalId}")
+            }
+        } else {
+            value(
+                "Madre",
+                animal.madreExternaDescripcion ?: "Sin registrar"
+            )
+        }
+
+// Padre
+        if (padre != null) {
+            link("Padre\nArete ${padre.arete}") {
+                navigate("animal:${padre.animalId}")
+            }
+        } else {
+            val descripcionPadre = when {
+                animal.padreDesconocido -> "Desconocido"
+                animal.padreExternoDescripcion != null ->
+                    animal.padreExternoDescripcion
+                else -> "Sin registrar"
+            }
+
+            value("Padre", descripcionPadre)
+        }
         value(
             "Fecha de nacimiento",
             animal.fechaNacimiento ?: "Sin registrar"
@@ -513,12 +1766,426 @@ class MainActivity : Activity() {
             pesajesCargadosPara = null
             navigate("weights:${animal.animalId}", true)
         }
+        section("Descendencia")
+
+        val crias = animalesSupabase.filter {
+            it.madreId == animal.animalId ||
+                    it.padreId == animal.animalId
+        }
+
+        if (crias.isEmpty()) {
+            note("Este animal todavía no tiene crías registradas.")
+        } else {
+            crias.forEach { cria ->
+                val parentesco = when {
+                    cria.madreId == animal.animalId -> "Madre"
+                    else -> "Padre"
+                }
+
+                val razaCria = razasSupabase.find {
+                    it.razaId == cria.razaId
+                }?.nombre ?: "Raza no especificada"
+
+                link(
+                    "Arete ${cria.arete}\n$parentesco · $razaCria"
+                ) {
+                    navigate("animal:${cria.animalId}")
+                }
+            }
+        }
+        bottomBackButton()
+    }
+
+
+    private fun editAnimalSupabase(animalId: String) {
+        val animal = animalesSupabase.find {
+            it.animalId == animalId
+        }
+
+        if (animal == null) {
+            title("Animal no disponible", "No se encontró el registro.")
+            bottomBackButton()
+            return
+        }
+
+        if (rolActual != "ganadero") {
+            title("Acceso no disponible", "No tienes permisos para editar animales.")
+            bottomBackButton()
+            return
+        }
+        if (animal.estado.trim().lowercase() in setOf(
+                "muerto",
+                "fallecido",
+                "vendido",
+                "desechado"
+            )
+        ) {
+            title(
+                "Ficha de solo lectura",
+                "Este animal está dado de baja y no se puede modificar."
+            )
+            bottomBackButton()
+            return
+        }
+
+        val estadosBloqueados = setOf(
+            "muerto",
+            "fallecido",
+            "vendido",
+            "desechado"
+        )
+
+        val puedeEditar = animal.estado.trim().lowercase() !in estadosBloqueados
+
+        title(
+            "Editar animal",
+            "Modifica la información de Arete ${animal.arete}."
+        )
+        if (!puedeEditar) {
+            note("Animal dado de baja. Su ficha es únicamente de consulta.")
+        }
+
+        section("Identificación")
+
+        val arete = field(
+            "Arete interno *",
+            "Número de arete",
+            View.generateViewId(),
+            animal.arete,
+            30
+        ).apply {
+            isEnabled = puedeEditar
+        }
+
+        val siniiga = field(
+            "SINIIGA",
+            "Número SINIIGA",
+            View.generateViewId(),
+            animal.siniiga,
+            50
+        )
+
+        val registro = field(
+            "Registro genealógico",
+            "Número de registro",
+            View.generateViewId(),
+            animal.registroGenealogico,
+            50
+        )
+
+        label("Sexo")
+
+        val sexoSpinner = picker(
+            listOf("Hembra", "Macho"),
+            View.generateViewId(),
+            if (animal.sexo == "M") 1 else 0
+        ).apply {
+            isEnabled = puedeEditar
+        }
+
+        label("Raza")
+
+        val opcionesRaza = listOf("Seleccionar raza") +
+                razasSupabase.map { it.nombre }
+
+        val razaSpinner = picker(
+            opcionesRaza,
+            View.generateViewId(),
+            (razasSupabase.indexOfFirst {
+                it.razaId == animal.razaId
+            } + 1).coerceAtLeast(0)
+        ).apply {
+            isEnabled = puedeEditar
+        }
+
+        section("Nacimiento y ubicación")
+
+        var fechaNacimiento = animal.fechaNacimiento
+            ?.let {
+                runCatching { LocalDate.parse(it) }.getOrNull()
+            }
+
+        label("Fecha de nacimiento")
+
+        val fechaButton = secondary(
+            fechaNacimiento?.format(displayDate) ?: "Seleccionar fecha"
+        ) {}
+
+        fechaButton.isEnabled = puedeEditar
+
+        fechaButton.setOnClickListener {
+            chooseDate(
+                fechaNacimiento ?: LocalDate.now(),
+                null
+            ) { seleccionada ->
+                fechaNacimiento = seleccionada
+                fechaButton.text = seleccionada.format(displayDate)
+            }
+        }
+
+        label("Corral")
+
+        val opcionesCorral = listOf("Sin asignar") +
+                corralesSupabase.map { it.nombre }
+
+        val corralSpinner = picker(
+            opcionesCorral,
+            View.generateViewId(),
+            (corralesSupabase.indexOfFirst {
+                it.corralId == animal.corralId
+            } + 1).coerceAtLeast(0)
+        ).apply {
+            isEnabled = puedeEditar
+        }
+
+        section("Genealogía")
+
+        val madres = animalesSupabase.filter {
+            it.animalId != animal.animalId &&
+                    it.sexo.equals("H", true)
+        }
+
+        val padres = animalesSupabase.filter {
+            it.animalId != animal.animalId &&
+                    it.sexo.equals("M", true)
+        }
+
+        label("Madre")
+
+        val madreSpinner = picker(
+            listOf("Sin registrar") +
+                    madres.map { "Arete ${it.arete}" },
+            View.generateViewId(),
+            (madres.indexOfFirst {
+                it.animalId == animal.madreId
+            } + 1).coerceAtLeast(0)
+        ).apply {
+            isEnabled = puedeEditar
+        }
+
+        val madreExterna = field(
+            "Madre externa",
+            "Descripción opcional",
+            View.generateViewId(),
+            animal.madreExternaDescripcion,
+            100
+        ).apply {
+            isEnabled = puedeEditar
+        }
+
+        label("Padre")
+
+        val padreSpinner = picker(
+            listOf("Desconocido / sin registrar") +
+                    padres.map { "Arete ${it.arete}" },
+            View.generateViewId(),
+            (padres.indexOfFirst {
+                it.animalId == animal.padreId
+            } + 1).coerceAtLeast(0)
+        ).apply {
+            isEnabled = puedeEditar
+        }
+
+        val padreExterno = field(
+            "Padre externo",
+            "Descripción opcional",
+            View.generateViewId(),
+            animal.padreExternoDescripcion,
+            100
+        ).apply {
+            isEnabled = puedeEditar
+        }
+
+        section("Estado del animal")
+
+        val estados = listOf(
+            "vivo",
+            "muerto",
+            "vendido",
+            "desechado",
+            "prestado",
+            "transferido",
+            "extraviado",
+            "cuarentena"
+        )
+
+        label("Estado actual")
+
+        val estadoSpinner = picker(
+            estados.map {
+                it.replaceFirstChar { letra -> letra.uppercase() }
+            },
+            View.generateViewId(),
+            estados.indexOf(animal.estado.lowercase()).coerceAtLeast(0)
+        ).apply {
+            isEnabled = puedeEditar
+        }
+
+        var fechaBaja = animal.fechaBaja
+            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
+        label("Fecha de baja")
+
+        val fechaBajaButton = secondary(
+            fechaBaja?.format(displayDate) ?: "Seleccionar fecha"
+        ) {}
+
+        fechaBajaButton.setOnClickListener {
+            chooseDate(
+                fechaBaja ?: LocalDate.now(),
+                null
+            ) { seleccionada ->
+                fechaBaja = seleccionada
+                fechaBajaButton.text = seleccionada.format(displayDate)
+            }
+        }
+
+        val causaBaja = field(
+            "Causa de baja",
+            "Ej. Enfermedad, venta, accidente...",
+            View.generateViewId(),
+            animal.causaBaja,
+            200
+        )
+
+        section("Observaciones")
+
+        val observaciones = field(
+            "Observaciones",
+            "Información adicional",
+            View.generateViewId(),
+            animal.observaciones,
+            300
+        )
+
+        val error = errorText()
+
+        primary("Guardar cambios") {
+
+            val nuevoArete = arete.text.toString().trim()
+            val nuevoEstado = estados[estadoSpinner.selectedItemPosition]
+
+            if (nuevoArete.isBlank()) {
+                showError(error, "El arete es obligatorio.")
+                return@primary
+            }
+
+            if (puedeEditar && razaSpinner.selectedItemPosition == 0) {
+                showError(error, "Selecciona una raza.")
+                return@primary
+            }
+
+            if (fechaNacimiento != null &&
+                fechaNacimiento!!.isAfter(LocalDate.now())
+            ) {
+                showError(error, "La fecha de nacimiento no puede ser futura.")
+                return@primary
+            }
+
+            if (!puedeEditar && !nuevoEstado.equals(animal.estado, ignoreCase = true)) {
+                showError(
+                    error,
+                    "No puedes cambiar el estado de un animal dado de baja."
+                )
+                return@primary
+            }
+
+            val requiereBaja = nuevoEstado in listOf(
+                "muerto",
+                "vendido",
+                "desechado"
+            )
+
+            if (requiereBaja && fechaBaja == null) {
+                showError(error, "Selecciona la fecha de baja.")
+                return@primary
+            }
+
+            if (requiereBaja && causaBaja.text.toString().isBlank()) {
+                showError(error, "Escribe la causa de baja.")
+                return@primary
+            }
+
+            val guardarCambios = {
+                supabaseScope.launch {
+                    try {
+                        animalRepository.actualizarAnimal(
+                            animal = animal,
+                            arete = nuevoArete,
+                            siniiga = siniiga.text.toString(),
+                            registroGenealogico = registro.text.toString(),
+                            sexo = if (sexoSpinner.selectedItemPosition == 0) "H" else "M",
+                            razaId = if (puedeEditar) {
+                                razasSupabase.getOrNull(
+                                    razaSpinner.selectedItemPosition - 1
+                                )?.razaId
+                            } else {
+                                animal.razaId
+                            },
+                            fechaNacimiento = fechaNacimiento?.toString(),
+                            madreId = madres.getOrNull(
+                                madreSpinner.selectedItemPosition - 1
+                            )?.animalId,
+                            padreId = padres.getOrNull(
+                                padreSpinner.selectedItemPosition - 1
+                            )?.animalId,
+                            madreExternaDescripcion = madreExterna.text.toString(),
+                            padreExternoDescripcion = padreExterno.text.toString(),
+                            padreDesconocido = padreSpinner.selectedItemPosition == 0,
+                            corralId = corralesSupabase.getOrNull(
+                                corralSpinner.selectedItemPosition - 1
+                            )?.corralId,
+                            estado = nuevoEstado,
+                            motivoIngreso = animal.motivoIngreso,
+                            fechaBaja = fechaBaja?.toString(),
+                            causaBaja = causaBaja.text.toString(),
+                            observaciones = observaciones.text.toString(),
+                            fotoUrl = animal.fotoUrl
+                        )
+
+                        animalesSupabase =
+                            animalRepository.obtenerAnimales(ranchoIdActual)
+
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Ficha actualizada correctamente.",
+                            Toast.LENGTH_LONG
+                        ).show()
+
+                        navigate("animal:${animal.animalId}", true)
+
+                    } catch (e: Exception) {
+                        Log.e("AGROTECH_EDITAR", "Error al actualizar animal", e)
+                        showError(
+                            error,
+                            e.localizedMessage ?: "No se pudo actualizar el animal."
+                        )
+                    }
+                }
+            }
+
+            if (puedeEditar && requiereBaja) {
+                AlertDialog.Builder(this)
+                    .setTitle("Confirmar baja del animal")
+                    .setMessage(
+                        "¿Estás seguro de cambiar el estado de este animal a ${nuevoEstado.uppercase()}? Esta acción quedará registrada."
+                    )
+                    .setNegativeButton("Cancelar", null)
+                    .setPositiveButton("Confirmar") { _, _ ->
+                        guardarCambios()
+                    }
+                    .show()
+            } else {
+                guardarCambios()
+            }
+        }
+
         bottomBackButton()
     }
 
 
     private fun addAnimal() {
-        title("Agregar animal", "Registro de animales · Guardado en AgroTech")
+        title("Agregar animal", "Registro de animales · Guardado en OvinApp")
 
         val arete = field(
             "Arete interno *",
@@ -547,6 +2214,82 @@ class MainActivity : Activity() {
             )
         }
         content.addView(breed)
+
+        label("Corral")
+
+        val opcionesCorral = listOf("Sin asignar") +
+                corralesSupabase.map { corral ->
+                    if (corral.esCuarentena) {
+                        "${corral.nombre} (Cuarentena)"
+                    } else {
+                        corral.nombre
+                    }
+                }
+
+        val corralSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                opcionesCorral
+            )
+        }
+
+        content.addView(corralSpinner)
+
+// REGISTRO GENEALÓGICO
+        val registroGenealogico = field(
+            "Registro genealógico (opcional)",
+            "Número de registro",
+            View.generateViewId(),
+            "",
+            50
+        )
+
+// MADRE: solamente hembras del mismo rancho
+        section("Genealogía")
+
+        val madresDisponibles = animalesSupabase.filter {
+            it.sexo.equals("H", ignoreCase = true) ||
+                    it.sexo.equals("hembra", ignoreCase = true)
+        }
+
+        label("Madre")
+
+        val opcionesMadre = listOf("Sin registrar") +
+                madresDisponibles.map { "Arete ${it.arete}" }
+
+        val madreSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                opcionesMadre
+            )
+        }
+
+        content.addView(madreSpinner)
+
+// PADRE: solamente machos del mismo rancho
+        val padresDisponibles = animalesSupabase.filter {
+            it.sexo.equals("M", ignoreCase = true) ||
+                    it.sexo.equals("macho", ignoreCase = true)
+        }
+
+        label("Padre")
+
+        val opcionesPadre = listOf("Padre desconocido") +
+                padresDisponibles.map { "Arete ${it.arete}" }
+
+        val padreSpinner = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                opcionesPadre
+            )
+        }
+
+        content.addView(padreSpinner)
+
+
 
         label("Fecha de nacimiento *")
         val dateButton = secondary(
@@ -622,7 +2365,27 @@ class MainActivity : Activity() {
                         siniiga = chip.text.toString(),
                         razaId = razas[razaSeleccionada - 1].razaId,
                         fechaNacimiento = fecha.toString(),
-                        observaciones = observaciones.text.toString()
+                        observaciones = observaciones.text.toString(),
+
+                        // Identificación genealógica
+                        registroGenealogico = registroGenealogico.text
+                            .toString().trim().ifBlank { null },
+
+                        // Progenitores
+                        madreId = madresDisponibles
+                            .getOrNull(madreSpinner.selectedItemPosition - 1)
+                            ?.animalId,
+
+                        padreId = padresDisponibles
+                            .getOrNull(padreSpinner.selectedItemPosition - 1)
+                            ?.animalId,
+
+                        padreDesconocido = padreSpinner.selectedItemPosition == 0,
+
+                        // Ubicación
+                        corralId = corralesSupabase
+                            .getOrNull(corralSpinner.selectedItemPosition - 1)
+                            ?.corralId
                     )
 
                     animalesSupabase =
@@ -792,29 +2555,112 @@ class MainActivity : Activity() {
         }
     }
 
+    // Aplica los filtros globales al inventario del rancho
+    private fun obtenerAnimalesFiltrados(): List<AnimalSupabase> {
 
+        val hoy = LocalDate.now()
 
+        val fechaLimite = when (filtroPeriodo) {
+            "Últimos 30 días" -> hoy.minusDays(30)
+            "Últimos 3 meses" -> hoy.minusMonths(3)
+            "Último año" -> hoy.minusYears(1)
+            else -> null
+        }
+
+        return animalesSupabase.filter { animal ->
+
+            // Filtro por estado
+            val coincideEstado =
+                filtroEstado == "Todos" ||
+                        animal.estado.equals(filtroEstado, ignoreCase = true)
+
+            // Filtro por sexo
+            val coincideSexo = when (filtroSexo) {
+                "Hembras" -> animal.sexo.equals("H", ignoreCase = true)
+                "Machos" -> animal.sexo.equals("M", ignoreCase = true)
+                else -> true
+            }
+
+            // Filtro por raza
+            val coincideRaza =
+                filtroRaza == null || animal.razaId == filtroRaza
+
+            // Filtro por periodo según la fecha de ingreso
+            val coincidePeriodo = if (fechaLimite == null) {
+                true
+            } else {
+                val fechaIngreso = runCatching {
+                    animal.fechaIngreso
+                        ?.take(10)
+                        ?.let { LocalDate.parse(it) }
+                }.getOrNull()
+
+                fechaIngreso != null &&
+                        !fechaIngreso.isBefore(fechaLimite) &&
+                        !fechaIngreso.isAfter(hoy)
+            }
+
+            coincideEstado &&
+                    coincideSexo &&
+                    coincideRaza &&
+                    coincidePeriodo
+        }
+    }
     private fun metrics() {
-        val total = animalesSupabase.size
 
-        val vivos = animalesSupabase.count {
+        val animalesFiltrados = obtenerAnimalesFiltrados()
+        // Total histórico: incluye animales activos y dados de baja.
+        val total = animalesFiltrados.size
+
+        // Inventario por estado
+        val vivos = animalesFiltrados.count {
             it.estado.equals("vivo", ignoreCase = true)
         }
 
-        val muertos = animalesSupabase.count {
+        val muertos = animalesFiltrados.count {
             it.estado.equals("muerto", ignoreCase = true) ||
                     it.estado.equals("fallecido", ignoreCase = true)
         }
 
-        val hembras = animalesSupabase.count {
+        val vendidos = animalesFiltrados.count {
+            it.estado.equals("vendido", ignoreCase = true)
+        }
+
+        val desechados = animalesFiltrados.count {
+            it.estado.equals("desechado", ignoreCase = true)
+        }
+
+        val prestados = animalesFiltrados.count {
+            it.estado.equals("prestado", ignoreCase = true)
+        }
+
+        val transferidos = animalesFiltrados.count {
+            it.estado.equals("transferido", ignoreCase = true)
+        }
+
+        val extraviados = animalesFiltrados.count {
+            it.estado.equals("extraviado", ignoreCase = true)
+        }
+
+        val cuarentena = animalesFiltrados.count {
+            it.estado.equals("cuarentena", ignoreCase = true)
+        }
+
+        val totalActivos = vivos + cuarentena
+
+        val totalBajas = muertos + vendidos + desechados
+
+        // Distribución por sexo
+        val hembras = animalesFiltrados.count {
             it.sexo.equals("H", ignoreCase = true)
         }
 
-        val machos = animalesSupabase.count {
+        val machos = animalesFiltrados.count {
             it.sexo.equals("M", ignoreCase = true)
         }
 
         title("El rebaño en números", "Estadísticas de tu rancho")
+        agregarFiltrosMetricas()
 
         // Tarjetas principales
         val stats = row().apply {
@@ -842,10 +2688,24 @@ class MainActivity : Activity() {
 
         content.addView(stats)
 
+        // Resumen del inventario
+        section("Resumen del inventario")
+        value("Animales activos", totalActivos.toString())
+        value("Animales dados de baja", totalBajas.toString())
+        value("Total histórico registrado", total.toString())
+
         // Estado del rebaño
         section("Estado del rebaño")
         value("Animales vivos", vivos.toString())
+        value("Animales en cuarentena", cuarentena.toString())
         value("Animales muertos", muertos.toString())
+        value("Animales vendidos", vendidos.toString())
+        value("Animales desechados", desechados.toString())
+        value("Animales prestados", prestados.toString())
+        value("Animales transferidos", transferidos.toString())
+        value("Animales extraviados", extraviados.toString())
+
+        agregarGraficaEstado(animalesFiltrados)
 
         // Distribución por sexo
         section("Distribución por sexo")
@@ -856,7 +2716,7 @@ class MainActivity : Activity() {
         section("Distribución por raza")
 
         razasSupabase.forEach { raza ->
-            val cantidad = animalesSupabase.count {
+            val cantidad = animalesFiltrados.count {
                 it.razaId == raza.razaId
             }
 
@@ -865,18 +2725,554 @@ class MainActivity : Activity() {
             }
         }
 
-        if (animalesSupabase.none { it.razaId != null }) {
+        if (animalesFiltrados.none { it.razaId != null }) {
             note("Todavía no hay animales con raza asignada.")
         }
+        agregarGraficasSexoYRaza(animalesFiltrados)
+
+        agregarGraficaEvolucionPeso(animalesFiltrados)
+
         note(
             "Estas estadísticas se calculan con los animales registrados " +
-                    "en Supabase para el rancho actual."
+                    "en Supabase para el rancho actual. El total histórico " +
+                    "incluye animales activos y dados de baja."
         )
+    }
+        private fun agregarFiltrosMetricas() {
+
+            section("Filtros del dashboard")
+
+            // Filtro por estado
+            label("Estado del animal")
+
+            val estados = listOf(
+                "Todos",
+                "vivo",
+                "cuarentena",
+                "muerto",
+                "vendido",
+                "desechado",
+                "prestado",
+                "transferido",
+                "extraviado"
+            )
+
+            val estadoSpinner = picker(
+                estados,
+                View.generateViewId(),
+                estados.indexOf(filtroEstado).coerceAtLeast(0)
+            )
+
+            estadoSpinner.onItemSelectedListener =
+                object : AdapterView.OnItemSelectedListener {
+                    override fun onNothingSelected(parent: AdapterView<*>?) {}
+
+                    override fun onItemSelected(
+                        parent: AdapterView<*>?,
+                        view: View?,
+                        position: Int,
+                        id: Long
+                    ) {
+                        val nuevo = estados[position]
+                        if (filtroEstado != nuevo) {
+                            filtroEstado = nuevo
+                            render()
+                        }
+                    }
+                }
+
+            // Filtro por sexo
+            label("Sexo")
+
+            val sexos = listOf("Todos", "Hembras", "Machos")
+
+            val sexoSpinner = picker(
+                sexos,
+                View.generateViewId(),
+                sexos.indexOf(filtroSexo).coerceAtLeast(0)
+            )
+
+            sexoSpinner.onItemSelectedListener =
+                object : AdapterView.OnItemSelectedListener {
+                    override fun onNothingSelected(parent: AdapterView<*>?) {}
+
+                    override fun onItemSelected(
+                        parent: AdapterView<*>?,
+                        view: View?,
+                        position: Int,
+                        id: Long
+                    ) {
+                        val nuevo = sexos[position]
+                        if (filtroSexo != nuevo) {
+                            filtroSexo = nuevo
+                            render()
+                        }
+                    }
+                }
+
+            // Filtro por raza
+            label("Raza")
+
+            val razas = listOf("Todas") + razasSupabase.map { it.nombre }
+
+            val razaSeleccionada = if (filtroRaza == null) {
+                0
+            } else {
+                razasSupabase.indexOfFirst {
+                    it.razaId == filtroRaza
+                }.let { if (it < 0) 0 else it + 1 }
+            }
+
+            val razaSpinner = picker(
+                razas,
+                View.generateViewId(),
+                razaSeleccionada
+            )
+
+            razaSpinner.onItemSelectedListener =
+                object : AdapterView.OnItemSelectedListener {
+                    override fun onNothingSelected(parent: AdapterView<*>?) {}
+
+                    override fun onItemSelected(
+                        parent: AdapterView<*>?,
+                        view: View?,
+                        position: Int,
+                        id: Long
+                    ) {
+                        val nuevaRaza = if (position == 0) {
+                            null
+                        } else {
+                            razasSupabase[position - 1].razaId
+                        }
+
+                        if (filtroRaza != nuevaRaza) {
+                            filtroRaza = nuevaRaza
+                            render()
+                        }
+                    }
+                }
+
+            // Filtro por periodo
+            label("Periodo de ingreso")
+
+            val periodos = listOf(
+                "Todo el tiempo",
+                "Últimos 30 días",
+                "Últimos 3 meses",
+                "Último año"
+            )
+
+            val periodoSpinner = picker(
+                periodos,
+                View.generateViewId(),
+                periodos.indexOf(filtroPeriodo).coerceAtLeast(0)
+            )
+
+            periodoSpinner.onItemSelectedListener =
+                object : AdapterView.OnItemSelectedListener {
+                    override fun onNothingSelected(parent: AdapterView<*>?) {}
+
+                    override fun onItemSelected(
+                        parent: AdapterView<*>?,
+                        view: View?,
+                        position: Int,
+                        id: Long
+                    ) {
+                        val nuevo = periodos[position]
+                        if (filtroPeriodo != nuevo) {
+                            filtroPeriodo = nuevo
+                            render()
+                        }
+                    }
+                }
+            }
+
+
+    private fun agregarGraficaEstado(animales: List<AnimalSupabase>) {
+        section("Gráfica: distribución por estado")
+
+        val estados = listOf(
+            "Vivos" to "vivo",
+            "Cuarentena" to "cuarentena",
+            "Muertos" to "muerto",
+            "Vendidos" to "vendido",
+            "Desechados" to "desechado",
+            "Prestados" to "prestado",
+            "Transferidos" to "transferido",
+            "Extraviados" to "extraviado"
+        )
+
+        val total = animales.size
+
+        if (total == 0) {
+            note("No hay animales para mostrar con los filtros seleccionados.")
+            return
+        }
+
+        estados.forEach { (nombre, estado) ->
+            val cantidad = animales.count {
+                it.estado.equals(estado, ignoreCase = true)
+            }
+
+            val porcentaje = (cantidad * 100) / total
+
+            val fila = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(6), 0, dp(6))
+            }
+
+            val encabezado = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+
+            val nombreView = text(nombre, 14, ink, true)
+            encabezado.addView(
+                nombreView,
+                LinearLayout.LayoutParams(0, -2, 1f)
+            )
+
+            encabezado.addView(
+                text("$cantidad ($porcentaje%)", 13, muted)
+            )
+
+            fila.addView(encabezado)
+
+            val barra = ProgressBar(
+                this,
+                null,
+                android.R.attr.progressBarStyleHorizontal
+            ).apply {
+                max = 100
+                progress = porcentaje
+                progressTintList = ColorStateList.valueOf(forest)
+                progressBackgroundTintList = ColorStateList.valueOf(line)
+            }
+
+            fila.addView(
+                barra,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(12)
+                ).apply {
+                    topMargin = dp(6)
+                }
+            )
+
+            content.addView(
+                fila,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
     }
 
 
+    private fun agregarGraficasSexoYRaza(
+        animales: List<AnimalSupabase>
+    ) {
+        // Función auxiliar para dibujar cada barra
+        fun agregarFila(
+            nombre: String,
+            cantidad: Int,
+            total: Int
+        ) {
+            val porcentaje = if (total > 0) {
+                (cantidad * 100) / total
+            } else {
+                0
+            }
+
+            val fila = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(6), 0, dp(6))
+            }
+
+            val encabezado = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+
+            encabezado.addView(
+                text(nombre, 14, ink, true),
+                LinearLayout.LayoutParams(0, -2, 1f)
+            )
+
+            encabezado.addView(
+                text("$cantidad ($porcentaje%)", 13, muted)
+            )
+
+            fila.addView(encabezado)
+
+            val barra = ProgressBar(
+                this,
+                null,
+                android.R.attr.progressBarStyleHorizontal
+            ).apply {
+                max = 100
+                progress = porcentaje
+                progressTintList = ColorStateList.valueOf(forest)
+                progressBackgroundTintList =
+                    ColorStateList.valueOf(line)
+            }
+
+            fila.addView(
+                barra,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    dp(12)
+                ).apply {
+                    topMargin = dp(6)
+                }
+            )
+
+            content.addView(
+                fila,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+        }
+
+        // Gráfica por sexo
+        section("Gráfica: distribución por sexo")
+
+        val hembras = animales.count {
+            it.sexo.equals("H", ignoreCase = true)
+        }
+
+        val machos = animales.count {
+            it.sexo.equals("M", ignoreCase = true)
+        }
+
+        val totalSexo = hembras + machos
+
+        if (totalSexo == 0) {
+            note("No hay animales con sexo registrado.")
+        } else {
+            agregarFila("Hembras", hembras, totalSexo)
+            agregarFila("Machos", machos, totalSexo)
+        }
+
+        // Gráfica por raza
+        section("Gráfica: distribución por raza")
+
+        val totalAnimales = animales.size
+
+        if (totalAnimales == 0) {
+            note("No hay animales para mostrar.")
+            return
+        }
+
+        razasSupabase.forEach { raza ->
+            val cantidad = animales.count {
+                it.razaId == raza.razaId
+            }
+
+            if (cantidad > 0) {
+                agregarFila(
+                    raza.nombre,
+                    cantidad,
+                    totalAnimales
+                )
+            }
+        }
+
+        val sinRaza = animales.count {
+            it.razaId == null
+        }
+
+        if (sinRaza > 0) {
+            agregarFila(
+                "Sin raza asignada",
+                sinRaza,
+                totalAnimales
+            )
+        }
+    }
+
+
+    private fun agregarGraficaEvolucionPeso(
+        animales: List<AnimalSupabase>
+    ) {
+        section("Evolución del peso promedio")
+
+        val idsAnimales = animales.map { it.animalId }.toSet()
+
+        // Solo pesajes de animales que cumplen los filtros
+        val pesajes = pesajesRanchoSupabase.filter {
+            it.animalId in idsAnimales && it.pesoKg > 0
+        }
+
+        if (pesajes.isEmpty()) {
+            note("Todavía no hay pesajes registrados para los animales seleccionados.")
+            return
+        }
+
+        // Agrupar los pesajes por fecha y calcular el promedio
+        val promedios = pesajes
+            .groupBy { it.fecha.take(10) }
+            .mapValues { (_, registros) ->
+                registros.map { it.pesoKg }.average()
+            }
+            .toSortedMap()
+            .toList()
+            .takeLast(10)
+
+        if (promedios.isEmpty()) {
+            note("No hay suficientes datos para mostrar la evolución.")
+            return
+        }
+
+        val pesoMaximo = promedios.maxOf { it.second }
+        val pesoMinimo = promedios.minOf { it.second }
+
+        value(
+            "Peso promedio más reciente",
+            String.format(
+                Locale.US,
+                "%.2f kg",
+                promedios.last().second
+            )
+        )
+
+        // Área de la gráfica
+        val grafica = object : View(this) {
+            private val pintura = android.graphics.Paint(
+                android.graphics.Paint.ANTI_ALIAS_FLAG
+            )
+
+            override fun onDraw(canvas: android.graphics.Canvas) {
+                super.onDraw(canvas)
+
+                val ancho = width.toFloat()
+                val alto = height.toFloat()
+
+                val margenIzquierdo = dp(42).toFloat()
+                val margenDerecho = dp(12).toFloat()
+                val margenSuperior = dp(20).toFloat()
+                val margenInferior = dp(25).toFloat()
+
+                val anchoUtil = ancho - margenIzquierdo - margenDerecho
+                val altoUtil = alto - margenSuperior - margenInferior
+
+                if (promedios.size == 1) {
+                    val puntoX = margenIzquierdo + anchoUtil / 2
+                    val puntoY = margenSuperior + altoUtil / 2
+
+                    pintura.color = forest
+                    pintura.strokeWidth = dp(3).toFloat()
+                    pintura.style = android.graphics.Paint.Style.FILL
+
+                    canvas.drawCircle(
+                        puntoX,
+                        puntoY,
+                        dp(6).toFloat(),
+                        pintura
+                    )
+
+                    return
+                }
+
+                val rango = (pesoMaximo - pesoMinimo)
+                    .takeIf { it > 0 } ?: 1.0
+
+                // Líneas horizontales de referencia
+                pintura.color = line
+                pintura.strokeWidth = dp(1).toFloat()
+
+                for (i in 0..4) {
+                    val y = margenSuperior + altoUtil * i / 4f
+
+                    canvas.drawLine(
+                        margenIzquierdo,
+                        y,
+                        ancho - margenDerecho,
+                        y,
+                        pintura
+                    )
+                }
+
+                val trayectoria = android.graphics.Path()
+
+                promedios.forEachIndexed { index, dato ->
+                    val x = margenIzquierdo +
+                            anchoUtil * index / (promedios.size - 1)
+
+                    val proporcion =
+                        (dato.second - pesoMinimo) / rango
+
+                    val y = margenSuperior +
+                            altoUtil * (1f - proporcion.toFloat())
+
+                    if (index == 0) {
+                        trayectoria.moveTo(x, y)
+                    } else {
+                        trayectoria.lineTo(x, y)
+                    }
+                }
+
+                // Dibujar línea
+                pintura.color = forest
+                pintura.strokeWidth = dp(3).toFloat()
+                pintura.style = android.graphics.Paint.Style.STROKE
+                pintura.strokeCap = android.graphics.Paint.Cap.ROUND
+                pintura.strokeJoin = android.graphics.Paint.Join.ROUND
+
+                canvas.drawPath(trayectoria, pintura)
+
+                // Dibujar puntos
+                pintura.style = android.graphics.Paint.Style.FILL
+
+                promedios.forEachIndexed { index, dato ->
+                    val x = margenIzquierdo +
+                            anchoUtil * index / (promedios.size - 1)
+
+                    val proporcion =
+                        (dato.second - pesoMinimo) / rango
+
+                    val y = margenSuperior +
+                            altoUtil * (1f - proporcion.toFloat())
+
+                    canvas.drawCircle(
+                        x,
+                        y,
+                        dp(5).toFloat(),
+                        pintura
+                    )
+                }
+            }
+        }
+
+        grafica.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(190)
+        )
+
+        content.addView(grafica)
+
+        // Detalle de los promedios por fecha
+        section("Detalle de pesajes")
+
+        promedios.forEach { (fecha, peso) ->
+            value(
+                fecha,
+                String.format(Locale.US, "%.2f kg", peso)
+            )
+        }
+
+        note(
+            "La gráfica muestra el peso promedio de los registros " +
+                    "realizados en cada fecha. Se consideran únicamente " +
+                    "los animales que cumplen los filtros seleccionados."
+        )
+    }
+
     private fun registrarRanchoScreen() {
-        title("Registra tu rancho", "Completa los datos para comenzar a utilizar AgroTech.")
+        title("Registra tu rancho", "Completa los datos para comenzar a utilizar OvinApp.")
 
         val nombre = field(
             "Nombre del rancho *",
@@ -972,7 +3368,7 @@ class MainActivity : Activity() {
     }
 
     private fun settings() {
-        title("Configuración", "Administra tu cuenta y tu rancho.")
+        title("Configuración", "Administra tu cuenta.")
 
         action(
             "Mi cuenta",
@@ -982,23 +3378,27 @@ class MainActivity : Activity() {
             navigate("account_settings")
         }
 
-        action(
-            "Datos del rancho",
-            "Editar información del rancho",
-            "home"
-        ) {
-            navigate("ranch_settings")
+        // Los datos del rancho solo están disponibles para ganaderos.
+        if (rolActual == "ganadero") {
+            action(
+                "Datos del rancho",
+                "Editar información del rancho",
+                "home"
+            ) {
+                navigate("ranch_settings")
+            }
         }
 
         section("Sesión")
 
         action(
             "Cerrar sesión",
-            "Salir de tu cuenta de AgroTech",
+            "Salir de tu cuenta de OvinApp",
             "logout"
         ) {
             confirmLogout()
         }
+
         bottomBackButton()
     }
 
@@ -1581,10 +3981,15 @@ class MainActivity : Activity() {
                 if (rancho != null) {
                     animalesSupabase = animalRepository.obtenerAnimales(rancho.ranchoId)
                     razasSupabase = animalRepository.obtenerRazas()
+                    corralesSupabase = animalRepository.obtenerCorrales(rancho.ranchoId)
+                    pesajesRanchoSupabase =
+                        animalRepository.obtenerPesajesRancho(rancho.ranchoId)
 
                     Log.d("AGROTECH_ANIMALES", "Animales encontrados: ${animalesSupabase.size}")
                     Log.d("AGROTECH_RAZAS", "Razas encontradas: ${razasSupabase.size}")
+                    Log.d("AGROTECH_CORRALES", "Corrales encontrados: ${corralesSupabase.size}")
                 }
+
 
                 Log.d("AGROTECH_SUPABASE", "Perfil: ${datos.perfil}")
                 Log.d("AGROTECH_SUPABASE", "Ranchos: ${datos.ranchos}")

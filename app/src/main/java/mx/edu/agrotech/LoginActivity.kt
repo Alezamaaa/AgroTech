@@ -84,7 +84,7 @@ class LoginActivity : Activity() {
         }
 
         val brand = TextView(this).apply {
-            text = "🌱 AGROTECH"
+            text = "🌱 OvinApp"
             textSize = 17f
             setTextColor(forest)
             typeface = Typeface.DEFAULT_BOLD
